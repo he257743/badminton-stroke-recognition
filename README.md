@@ -84,6 +84,9 @@ python train_pose.py --eval runs/pose_lstm/best.pt --split val
 python fuse.py --rgb runs/rgb_crop --pose runs/pose_lstm --out runs/fusion --split val
 ```
 
+Running the remaining experiments on a local Windows GPU (ablation without class weights,
+32 frames x 160 px, extra seeds): see `docs/windows_5090.md` and `scripts/run_experiments.py`.
+
 ## 5. Pretrained models
 
 Trained checkpoints will be published on this repository's Releases page:
@@ -117,6 +120,7 @@ scripts/build_cache.py    small-video cache (full frame or player crop) for fast
 scripts/extract_pose.py   Keypoint R-CNN detections for every clip
 scripts/select_players.py near / far / hitting player from the detections
 scripts/show_players.py   figure to check the players, skeletons and crop windows
+scripts/run_experiments.py  resumable queue of the remaining experiments on a local GPU
 src/dataset.py            clip sampling, augmentation, normalisation
 src/models.py             R(2+1)D-18, R3D-18, single-frame ResNet-18
 src/metrics.py            accuracy, mean class accuracy, macro F1, confusion matrix

@@ -53,6 +53,12 @@ def crop_window(box, valid, hw, margin, min_frac):
     return x0, y0, x0 + int(side), y0 + int(side)
 
 
+def _init(args, crops):
+    """Pool initializer: on Windows the workers start fresh, so pass the settings explicitly."""
+    global ARGS, CROPS
+    ARGS, CROPS = args, crops
+
+
 def convert(rel):
     src = os.path.join(ARGS.root, rel)
     dst = os.path.join(ARGS.out, rel)
@@ -106,8 +112,11 @@ def main():
                 nofall += 1
             CROPS[str(path)] = win
         print(f"player windows for {len(CROPS) - nofall} clips; {nofall} fall back to the full frame")
+    if os.name == "nt" and not os.path.abspath(ARGS.root).isascii():
+        raise SystemExit(f"OpenCV on Windows cannot read paths with non-ASCII characters: {os.path.abspath(ARGS.root)}\n"
+                         "Move the project to a plain path such as D:\\badminton and run again.")
     bad = 0
-    with Pool(ARGS.procs) as pool:
+    with Pool(ARGS.procs, initializer=_init, initargs=(ARGS, CROPS)) as pool:
         for k, (rel, n) in enumerate(pool.imap_unordered(convert, rels, chunksize=8), 1):
             if n == 0:
                 bad += 1
