@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from scripts.build_cache import crop_window  # noqa: E402
+from scripts.build_cache import player_window  # noqa: E402
 
 EDGES = [(5, 7), (7, 9), (6, 8), (8, 10), (5, 6), (5, 11), (6, 12), (11, 12), (11, 13), (13, 15), (12, 14), (14, 16)]
 
@@ -32,6 +32,7 @@ def main():
     p.add_argument("--n", type=int, default=6)
     p.add_argument("--frames", type=int, default=4, help="frames per clip")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--target", default="both", choices=["both", "hitter"])
     p.add_argument("--out", default="runs/check_players.png")
     a = p.parse_args()
     z = np.load(a.players)
@@ -52,7 +53,7 @@ def main():
         from src.dataset import sample_indices
         idx = sample_indices(len(frames), T, train=False)
         hit = "near" if int(z["hitter"][n]) == 0 else "far"
-        win = crop_window(z[hit + "_box"][n], z[hit + "_valid"][n], z["hw"][n], 0.25, 0.3)
+        win = player_window(z, n, a.target, 0.15, 0.3)
         tiles = []
         for t in np.linspace(0, T - 1, a.frames).astype(int):
             img = frames[idx[t]].copy()

@@ -1,7 +1,7 @@
 """Pose stream: skeleton features and an LSTM classifier.
 
 Input per frame (T = 16 frames):
-  for the hitting player and for the opponent:
+  for both players (near player first, then far player; or hitter first with order="hitter"):
     17 joints x (x, y, score), with x, y relative to the player's hip centre and divided by
     the torso length (so the features do not depend on where the player stands or how far
     he is from the camera),
@@ -33,9 +33,12 @@ def player_features(kps, box, hw):
     return np.concatenate([np.concatenate([xy, conf], -1).reshape(len(kps), -1), pos], 1).astype(np.float32)
 
 
-def clip_features(z, n):
-    """Features of clip n from players.npz: hitter first, then opponent -> (T, 108)."""
-    names = ("near", "far") if int(z["hitter"][n]) == 0 else ("far", "near")
+def clip_features(z, n, order="nearfar"):
+    """Features of clip n from players.npz -> (T, 108)."""
+    if order == "hitter" and int(z["hitter"][n]) == 1:
+        names = ("far", "near")
+    else:
+        names = ("near", "far")
     f = [player_features(z[k + "_kps"][n], z[k + "_box"][n], z["hw"][n]) for k in names]
     return np.concatenate(f, 1)
 
@@ -55,12 +58,12 @@ def flip_features(x):
 
 
 class PoseDataset(Dataset):
-    def __init__(self, csv_file, players_npz, train=False, cache=None):
+    def __init__(self, csv_file, players_npz, train=False, cache=None, order="nearfar"):
         self.df = pd.read_csv(csv_file)
         z = cache if cache is not None else dict(np.load(players_npz))
         index = {str(p): i for i, p in enumerate(z["paths"])}
         rows = [index[p] for p in self.df["path"]]
-        self.x = np.stack([clip_features(z, n) for n in rows])
+        self.x = np.stack([clip_features(z, n, order) for n in rows])
         self.x = np.nan_to_num(self.x, nan=0.0, posinf=0.0, neginf=0.0)
         self.y = self.df["label"].values.astype(np.int64)
         self.train = train

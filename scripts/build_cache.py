@@ -2,10 +2,12 @@
 frames again in every epoch (decoding the full-size clips is the bottleneck on Colab).
 
 --mode full   : the whole frame is resized to size x size (full-frame baseline).
---mode player : a square window around the hitting player (from scripts/select_players.py)
-                is cut out of every frame and resized to size x size. The window is fixed
-                for the whole clip (the union of the player's boxes, plus a margin for the
-                racket), so the camera stays still and the motion is preserved.
+--mode player : a square window around the players (from scripts/select_players.py) is cut
+                out of every frame and resized to size x size. --target both (default) uses
+                the union of both players' boxes: it removes walls, spectators and the next
+                court without having to know which player hits. --target hitter uses only
+                the hitting player (needs a reliable hitter, see select_players.py). The
+                window is fixed for the whole clip, so the camera stays still.
 
 The cache mirrors the original folder structure, so the same split csv files work with
 --root data/cache_full.
@@ -25,6 +27,16 @@ import pandas as pd
 
 ARGS = None
 CROPS = {}
+
+
+def player_window(z, n, target, margin, min_frac):
+    """Crop window of clip n: around both players (default) or around the hitting player."""
+    if target == "hitter":
+        name = "near" if int(z["hitter"][n]) == 0 else "far"
+        return crop_window(z[name + "_box"][n], z[name + "_valid"][n], z["hw"][n], margin, min_frac)
+    box = np.concatenate([z["near_box"][n], z["far_box"][n]])
+    valid = np.concatenate([z["near_valid"][n], z["far_valid"][n]])
+    return crop_window(box, valid, z["hw"][n], margin, min_frac)
 
 
 def crop_window(box, valid, hw, margin, min_frac):
@@ -76,7 +88,9 @@ def main():
     p.add_argument("--out", default="data/cache_full")
     p.add_argument("--mode", default="full", choices=["full", "player"])
     p.add_argument("--players", default="data/pose/players.npz")
-    p.add_argument("--margin", type=float, default=0.25, help="extra space around the player, per side")
+    p.add_argument("--target", default="both", choices=["both", "hitter"],
+                   help="crop around both players (default) or only the hitting player")
+    p.add_argument("--margin", type=float, default=0.15, help="extra space around the players, per side")
     p.add_argument("--min-frac", type=float, default=0.3, help="smallest window, as a fraction of the image height")
     p.add_argument("--size", type=int, default=128)
     p.add_argument("--procs", type=int, default=4)
@@ -87,9 +101,7 @@ def main():
         z = np.load(ARGS.players)
         nofall = 0
         for n, path in enumerate(z["paths"]):
-            h = int(z["hitter"][n])
-            name = "near" if h == 0 else "far"
-            win = crop_window(z[name + "_box"][n], z[name + "_valid"][n], z["hw"][n], ARGS.margin, ARGS.min_frac)
+            win = player_window(z, n, ARGS.target, ARGS.margin, ARGS.min_frac)
             if win is None:
                 nofall += 1
             CROPS[str(path)] = win

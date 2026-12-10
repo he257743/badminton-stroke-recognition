@@ -124,7 +124,7 @@ def main():
     p.add_argument("--min-score", type=float, default=0.6)
     p.add_argument("--min-height", type=float, default=30)
     p.add_argument("--court-top", type=float, default=0.40, help="feet must be below this fraction of the image height")
-    p.add_argument("--top-x", type=float, default=0.18, help="left limit of the court area at the far end (fraction of W)")
+    p.add_argument("--top-x", type=float, default=0.25, help="left limit of the court area at the far end (fraction of W)")
     p.add_argument("--bottom-x", type=float, default=-0.05, help="left limit at the bottom of the image")
     p.add_argument("--hitter", default="overhead", choices=["overhead", "side", "motion"])
     p.add_argument("--train-csv", default="data/splits/train.csv")
