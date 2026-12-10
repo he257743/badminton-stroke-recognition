@@ -17,9 +17,10 @@ Steps for each clip:
      near/far once per recording session. Three rules:
        --hitter overhead : (default) in the TRAINING clips of overhead strokes (clear, smash,
                            drop shot, cut) the hitter is the player whose wrist goes highest
-                           above his shoulders. These clips vote, per session, whether "A" is
-                           the near or the far player; the result is applied to every clip of
-                           the session. Only training labels are used, never val/test labels.
+                           above his shoulders. These clips vote whether "A" is the near or the
+                           far player. Players change ends between games, so every clip uses the
+                           --window votes closest to it in time within its recording session.
+                           Only training labels are used, never val/test labels.
        --hitter side     : the same per-session vote, but with the wrist-motion rule below.
        --hitter motion   : clip by clip, the player whose wrists move more (weak cue: the
                            opponent also runs and moves his arms).
@@ -127,6 +128,7 @@ def main():
     p.add_argument("--bottom-x", type=float, default=-0.05, help="left limit at the bottom of the image")
     p.add_argument("--hitter", default="overhead", choices=["overhead", "side", "motion"])
     p.add_argument("--train-csv", default="data/splits/train.csv")
+    p.add_argument("--window", type=int, default=15, help="overhead votes (closest in time) used per clip")
     p.add_argument("--min-margin", type=float, default=0.3, help="overhead vote only when one wrist is this much higher (torso lengths)")
     a = p.parse_args()
 
@@ -188,21 +190,44 @@ def main():
     vote_motion = session_vote(hit_motion, has & both)
     vote = vote_over if a.hitter == "overhead" else vote_motion
 
-    print("\nsession              clips  votes  A=near  (motion rule)")
-    a_is_near, weak = {}, 0
+    # Players change ends between games, so "A is near" can flip inside one recording.
+    # Each clip therefore uses the --window overhead votes closest to it in time (same session,
+    # its own vote left out). Sessions without overhead votes fall back to the motion vote.
+    start = meta["start"].values.astype(float)
+    hit_side = np.zeros(N, np.int8)
+    loo_ok, loo_n, flips, fallback = 0, 0, 0, 0
+    print("\nsession              clips  votes  A=near  (motion)  ends switched")
     for sess, g in meta.groupby("session"):
-        frac, nv = vote[sess]
-        a_is_near[sess] = frac >= 0.5
-        sure = abs(frac - 0.5) >= 0.25 and nv >= 3
-        weak += not sure
-        print(f"{sess}  {len(g):5d}  {nv:5d}   {frac:.2f}  ({vote_motion[sess][0]:.2f})  -> A is "
-              f"{'near' if frac >= 0.5 else 'far'}{'' if sure else '   <- uncertain'}")
-    hit_side = np.array([0 if (ia == a_is_near[ss]) else 1 for ia, ss in zip(is_a, meta["session"])], np.int8)
+        idx = g.index.values
+        vidx = np.array([i for i in idx if use_over[i]]) if a.hitter == "overhead" else np.array([], int)
+        votes = (is_a[vidx] == (hit_over[vidx] == 0)).astype(float) if len(vidx) else np.array([])
+        local = {}
+        for i in idx:
+            if len(vidx) >= 3:
+                d = np.abs(start[vidx] - start[i]) + np.where(vidx == i, 1e12, 0)  # leave its own vote out
+                near_votes = votes[np.argsort(d)[:a.window]]
+                local[i] = near_votes.mean() >= 0.5
+            else:
+                local[i] = vote_motion[sess][0] >= 0.5
+        if len(vidx) < 3:
+            fallback += 1
+        for j, i in enumerate(vidx):
+            loo_ok += local[i] == bool(votes[j]); loo_n += 1
+        seq = [local[i] for i in idx[np.argsort(start[idx])]]
+        sw = sum(x != y for x, y in zip(seq, seq[1:]))
+        flips += sw > 0
+        for i in idx:
+            hit_side[i] = 0 if (is_a[i] == local[i]) else 1
+        frac = votes.mean() if len(votes) else float("nan")
+        print(f"{sess}  {len(idx):5d}  {len(vidx):5d}   {frac:.2f}   ({vote_motion[sess][0]:.2f})   {sw}"
+              f"{'   <- no overhead votes, motion fallback' if len(vidx) < 3 else ''}")
     hitter = hit_motion if a.hitter == "motion" else hit_side
-
+    if loo_n:
+        print(f"\nleave-one-out check on {loo_n} overhead training clips: the time-local A/near mapping "
+              f"agrees with the clip's own wrist cue in {loo_ok / loo_n:.3f} of them")
+    print(f"sessions where the players changed ends: {flips}; sessions on the motion fallback: {fallback}")
     # how often does the chosen hitter raise the wrist higher in overhead TRAINING clips (sanity check)
     chk = use_over
-    print(f"\nsessions with an uncertain A/near mapping: {weak}/{meta['session'].nunique()}")
     print(f"overhead training clips used for voting: {chk.sum()}; chosen hitter = higher wrist in "
           f"{np.mean(hitter[chk] == hit_over[chk]):.3f} of them")
     print(f"\nclips with detections: {has.sum()}/{N}; both players found: {both.sum()}/{N}")
