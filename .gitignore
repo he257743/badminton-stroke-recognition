@@ -1,0 +1,14 @@
+# full dataset and caches (download them, do not commit)
+data/VideoBadminton_Dataset/
+data/cache_*/
+*.zip
+# training outputs; trained weights are shared through the release page instead
+runs/
+*.pt
+*.pth
+__pycache__/
+.ipynb_checkpoints/
+.DS_Store
+# keypoint detections (large; regenerate with scripts/extract_pose.py)
+data/pose_raw/
+data/pose/
