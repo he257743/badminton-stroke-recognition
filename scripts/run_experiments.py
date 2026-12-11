@@ -5,6 +5,7 @@ again after an interruption. Logs go to runs/<name>/log.txt.
 
     python scripts/run_experiments.py --list            # show the plan
     python scripts/run_experiments.py                   # run everything that is not done yet
+    python scripts/run_experiments.py --only main       # the main comparison (3 seeds each)
     python scripts/run_experiments.py --only ablation   # run one group
 
 Needs:
@@ -21,12 +22,48 @@ import time
 PY = sys.executable
 CACHE128 = "data/cache_player"
 CACHE180 = "data/cache_player180"
+CACHEFULL = "data/cache_full"
+SEEDS = (42, 1, 2)
+
+
+def main_plan(workers, bs):
+    """The main comparison, every model with the same settings and three seeds:
+    full frame vs. player crop (R(2+1)D), pose BiLSTM, and RGB + pose late fusion."""
+    tr = [PY, "-u", "train.py", "--model", "rgb_r2plus1d", "--workers", str(workers), "--bs", str(bs), "--epochs", "15"]
+    ev = [PY, "evaluate.py", "--split", "val", "--workers", str(workers)]
+    steps = [
+        ("prep", "cache_full", [PY, "scripts/build_cache.py", "--root", "data", "--mode", "full",
+                                "--out", CACHEFULL, "--size", "128", "--procs", "8"], CACHEFULL + "/.done"),
+        ("main", "frame_resnet", [PY, "-u", "train.py", "--model", "frame_resnet", "--workers", str(workers),
+                                  "--bs", str(bs), "--epochs", "15", "--root", CACHEFULL,
+                                  "--out", "runs/main/frame_resnet"], "runs/main/frame_resnet/history.json"),
+        ("main", "frame_resnet_eval", ev + ["--ckpt", "runs/main/frame_resnet/best.pt", "--root", CACHEFULL],
+         "runs/main/frame_resnet/scores_val.npy"),
+    ]
+    for s in SEEDS:
+        full, crop, pose, fus, fusf = (f"runs/main/{k}_s{s}" for k in
+                                       ("rgb_full", "rgb_crop", "pose_lstm", "fusion", "fusion_full"))
+        steps += [
+            ("main", f"rgb_full_s{s}", tr + ["--root", CACHEFULL, "--seed", str(s), "--out", full], full + "/history.json"),
+            ("main", f"rgb_full_s{s}_eval", ev + ["--ckpt", full + "/best.pt", "--root", CACHEFULL], full + "/scores_val.npy"),
+            ("main", f"rgb_crop_s{s}", tr + ["--root", CACHE128, "--seed", str(s), "--out", crop], crop + "/history.json"),
+            ("main", f"rgb_crop_s{s}_eval", ev + ["--ckpt", crop + "/best.pt", "--root", CACHE128], crop + "/scores_val.npy"),
+            ("main", f"pose_lstm_s{s}", [PY, "-u", "train_pose.py", "--seed", str(s), "--out", pose], pose + "/history.json"),
+            ("main", f"pose_lstm_s{s}_eval", [PY, "train_pose.py", "--eval", pose + "/best.pt", "--split", "val"],
+             pose + "/scores_val.npy"),
+            ("main", f"fusion_s{s}", [PY, "fuse.py", "--rgb", crop, "--pose", pose, "--out", fus, "--split", "val"],
+             fus + "/metrics_val.json"),
+            ("main", f"fusion_full_s{s}", [PY, "fuse.py", "--rgb", full, "--pose", pose, "--out", fusf, "--split", "val"],
+             fusf + "/metrics_val.json"),
+        ]
+    steps.append(("main", "summary", [PY, "scripts/summarize_runs.py", "runs/main"], "runs/main/summary_val.md"))
+    return steps
 
 
 def plan(workers, bs):
     tr = [PY, "-u", "train.py", "--model", "rgb_r2plus1d", "--workers", str(workers)]
     ev = [PY, "evaluate.py", "--split", "val"]
-    return [
+    return main_plan(workers, bs) + [
         # group, name, command, file that marks the step as done
         ("prep", "cache_player", [PY, "scripts/build_cache.py", "--root", "data", "--mode", "player",
                                   "--out", CACHE128, "--size", "128", "--procs", "8"], CACHE128 + "/.done"),
@@ -62,7 +99,7 @@ def plan(workers, bs):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--only", default=None, help="run one group: prep, ablation, bigger or seeds")
+    p.add_argument("--only", default=None, help="run one group: main, ablation, bigger or seeds")
     p.add_argument("--list", action="store_true")
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--bs", type=int, default=16, help="lower to 8 if the GPU runs out of memory")
@@ -78,6 +115,10 @@ def main():
             raise SystemExit(f"missing {need} (see docs/windows_5090.md)")
 
     steps = [s for s in plan(a.workers, a.bs) if a.only in (None, s[0]) or s[0] == "prep"]
+    steps.sort(key=lambda s: s[0] != "prep")  # build the caches first (stable sort keeps the rest in order)
+    if a.only:  # only the caches this group needs
+        need = {"main": (CACHEFULL, CACHE128), "ablation": (CACHE128,), "seeds": (CACHE128,), "bigger": (CACHE180,)}
+        steps = [s for s in steps if s[0] != "prep" or s[3].rsplit("/", 1)[0] in need.get(a.only, ())]
     for group, name, cmd, done in steps:
         state = "done" if os.path.exists(done) else "todo"
         print(f"[{state}] {group:9s} {name}")
@@ -100,12 +141,22 @@ def main():
                 print("   ", line.rstrip(), flush=True)
                 f.write(line)
             proc.wait()
-        if proc.returncode != 0:
-            raise SystemExit(f"step {name} failed (exit code {proc.returncode}); see {log}")
+        ok = proc.returncode == 0
+        if not ok:
+            # On Windows the Python process sometimes crashes while shutting down (exit code 3221226505),
+            # after all results were written. Accept the step if its output is complete.
+            if name.startswith("cache"):
+                text = open(log, encoding="utf-8").read()
+                ok = "finished:" in text and " 0 failed" in text
+            else:
+                ok = os.path.exists(done)
+            if not ok:
+                raise SystemExit(f"step {name} failed (exit code {proc.returncode}); see {log}")
+            print(f"    (exit code {proc.returncode} after the results were written; continuing)", flush=True)
         if name.startswith("cache"):
             open(done, "w").close()
         print(f"=== {name} finished in {(time.time() - t0) / 60:.1f} min", flush=True)
-    print("\nall steps done. Results: runs/*/metrics_val.json")
+    print("\nall steps done. Results: runs/*/metrics_val.json, main table: runs/main/summary_val.md")
 
 
 if __name__ == "__main__":
