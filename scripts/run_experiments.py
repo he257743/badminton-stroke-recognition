@@ -7,11 +7,13 @@ again after an interruption. Logs go to runs/<name>/log.txt.
     python scripts/run_experiments.py                   # run everything that is not done yet
     python scripts/run_experiments.py --only main       # the main comparison (3 seeds each)
     python scripts/run_experiments.py --only ablation   # run one group
+    python scripts/run_experiments.py --only gradcam    # Grad-CAM analysis on the validation set
+    python scripts/run_experiments.py --only test       # final test-set evaluation (only once, at the end)
 
 Needs:
     data/VideoBadminton_Dataset/   the unzipped dataset (full-size videos)
     data/pose/players.npz          from scripts/select_players.py (copy it from Google Drive)
-The test set is NOT used here.
+The test set is only used by --only test.
 """
 import argparse
 import os
@@ -60,10 +62,37 @@ def main_plan(workers, bs):
     return steps
 
 
+def analysis_plan(workers):
+    """Grad-CAM on the validation set, and the final test-set evaluation (run once, at the end)."""
+    steps = [("gradcam", "gradcam", [PY, "-u", "scripts/gradcam.py", "--full", "runs/main/rgb_full_s42/best.pt",
+                                     "--crop", "runs/main/rgb_crop_s42/best.pt", "--out", "runs/gradcam",
+                                     "--workers", str(workers)], "runs/gradcam/summary.json")]
+    ev = [PY, "evaluate.py", "--split", "test", "--workers", str(workers)]
+    steps.append(("test", "frame_resnet_test", ev + ["--ckpt", "runs/main/frame_resnet/best.pt", "--root", CACHEFULL],
+                  "runs/main/frame_resnet/scores_test.npy"))
+    for s in SEEDS:
+        full, crop, pose, fus, fusf = (f"runs/main/{k}_s{s}" for k in
+                                       ("rgb_full", "rgb_crop", "pose_lstm", "fusion", "fusion_full"))
+        steps += [
+            ("test", f"rgb_full_s{s}_test", ev + ["--ckpt", full + "/best.pt", "--root", CACHEFULL], full + "/scores_test.npy"),
+            ("test", f"rgb_crop_s{s}_test", ev + ["--ckpt", crop + "/best.pt", "--root", CACHE128], crop + "/scores_test.npy"),
+            ("test", f"pose_lstm_s{s}_test", [PY, "train_pose.py", "--eval", pose + "/best.pt", "--split", "test"],
+             pose + "/scores_test.npy"),
+            # fuse.py reuses the alpha chosen on the validation set (alpha.json); nothing is tuned on test
+            ("test", f"fusion_s{s}_test", [PY, "fuse.py", "--rgb", crop, "--pose", pose, "--out", fus, "--split", "test"],
+             fus + "/metrics_test.json"),
+            ("test", f"fusion_full_s{s}_test", [PY, "fuse.py", "--rgb", full, "--pose", pose, "--out", fusf,
+                                                "--split", "test"], fusf + "/metrics_test.json"),
+        ]
+    steps.append(("test", "summary_test", [PY, "scripts/summarize_runs.py", "runs/main", "test"],
+                  "runs/main/summary_test.md"))
+    return steps
+
+
 def plan(workers, bs):
     tr = [PY, "-u", "train.py", "--model", "rgb_r2plus1d", "--workers", str(workers)]
     ev = [PY, "evaluate.py", "--split", "val"]
-    return main_plan(workers, bs) + [
+    return main_plan(workers, bs) + analysis_plan(workers) + [
         # group, name, command, file that marks the step as done
         ("prep", "cache_player", [PY, "scripts/build_cache.py", "--root", "data", "--mode", "player",
                                   "--out", CACHE128, "--size", "128", "--procs", "8"], CACHE128 + "/.done"),
@@ -99,7 +128,8 @@ def plan(workers, bs):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--only", default=None, help="run one group: main, ablation, bigger or seeds")
+    p.add_argument("--only", default=None,
+                   help="run one group: main, ablation, bigger, seeds, gradcam, or test (the test set, once at the end)")
     p.add_argument("--list", action="store_true")
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--bs", type=int, default=16, help="lower to 8 if the GPU runs out of memory")
@@ -114,10 +144,13 @@ def main():
         if not os.path.exists(need):
             raise SystemExit(f"missing {need} (see docs/windows_5090.md)")
 
-    steps = [s for s in plan(a.workers, a.bs) if a.only in (None, s[0]) or s[0] == "prep"]
+    # The test set is only used when asked for explicitly (--only test), once, at the very end.
+    steps = [s for s in plan(a.workers, a.bs)
+             if (a.only is None and s[0] != "test") or s[0] in (a.only, "prep")]
     steps.sort(key=lambda s: s[0] != "prep")  # build the caches first (stable sort keeps the rest in order)
     if a.only:  # only the caches this group needs
-        need = {"main": (CACHEFULL, CACHE128), "ablation": (CACHE128,), "seeds": (CACHE128,), "bigger": (CACHE180,)}
+        need = {"main": (CACHEFULL, CACHE128), "ablation": (CACHE128,), "seeds": (CACHE128,), "bigger": (CACHE180,),
+                "gradcam": (CACHEFULL, CACHE128), "test": (CACHEFULL, CACHE128)}
         steps = [s for s in steps if s[0] != "prep" or s[3].rsplit("/", 1)[0] in need.get(a.only, ())]
     for group, name, cmd, done in steps:
         state = "done" if os.path.exists(done) else "todo"

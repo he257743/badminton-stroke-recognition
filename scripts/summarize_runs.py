@@ -1,6 +1,7 @@
-"""Collect the validation metrics of runs/main/<model>_s<seed>/ into one table (mean +- std over seeds).
+"""Collect the metrics of runs/main/<model>_s<seed>/ into one table (mean +- std over seeds).
 
-    python scripts/summarize_runs.py runs/main
+    python scripts/summarize_runs.py runs/main          # validation set
+    python scripts/summarize_runs.py runs/main test     # test set (once, at the end)
 """
 import glob
 import json
@@ -21,11 +22,12 @@ KEYS = [("top1", "Top-1"), ("mean_class_acc", "Mean class acc."), ("macro_f1", "
 
 def main():
     root = sys.argv[1] if len(sys.argv) > 1 else "runs/main"
+    split = sys.argv[2] if len(sys.argv) > 2 else "val"
     groups = {}
-    for f in sorted(glob.glob(os.path.join(root, "*", "metrics_val.json"))):
+    for f in sorted(glob.glob(os.path.join(root, "*", f"metrics_{split}.json"))):
         run = os.path.basename(os.path.dirname(f))
         groups.setdefault(re.sub(r"_s\d+$", "", run), []).append((run, json.load(open(f))))
-    lines = ["| Model | Seeds | " + " | ".join(k[1] for k in KEYS) + " |",
+    lines = [f"{split} set", "", "| Model | Seeds | " + " | ".join(k[1] for k in KEYS) + " |",
              "|---|---|" + "---|" * len(KEYS)]
     for key, label in NAMES:
         runs = groups.get(key, [])
@@ -42,7 +44,7 @@ def main():
             lines.append(f"| {run} | {m['top1'] * 100:.1f} | {m['mean_class_acc'] * 100:.1f} | "
                          f"{m['macro_f1'] * 100:.1f} | {m.get('alpha', '')} |")
     text = "\n".join(lines) + "\n"
-    open(os.path.join(root, "summary_val.md"), "w", encoding="utf-8").write(text)
+    open(os.path.join(root, f"summary_{split}.md"), "w", encoding="utf-8").write(text)
     print(text)
 
 
