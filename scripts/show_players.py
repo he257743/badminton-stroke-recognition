@@ -1,7 +1,7 @@
 """Draw the selected players, their skeletons and the crop window on a few clips, to check
 scripts/select_players.py by eye (and for the skeleton figures of the report).
 
-    python scripts/show_players.py --root /content/raw --n 6 --out runs/check_players.png
+    python scripts/show_players.py --root data --n 6 --out runs/check_players.png
 """
 import argparse
 import os

@@ -1,137 +1,182 @@
 # Badminton Stroke Recognition with RGB and Pose Two-Stream Networks
 
-CS460 Computer Vision final project. Given a short video clip of one badminton stroke, the
-model predicts which of 18 stroke types it is (short serve, long serve, smash, drop shot, ...).
-We compare a single-frame baseline, a 3D-CNN RGB stream, a skeleton (pose) stream and their
-fusion on the public **VideoBadminton** dataset.
+CS460 Computer Vision final project, Macau University of Science and Technology.
+Team: He Hongyi, Wang Shuchang, Si Zhiqiang.
 
-> Status: data preparation and the RGB baselines are done (validation: R(2+1)D-18 87.7% top-1,
-> 81.7% mean per-class accuracy). Player-centric cropping, the pose stream and fusion are in
-> progress (stage 2 below). Results and trained weights will be added below.
+Given a short video clip of one badminton stroke, the model predicts which of 18 stroke types
+it is (short serve, clear, smash, drop shot, ...). On the public **VideoBadminton** dataset we
+compare
+
+* a single-frame baseline (ResNet-18 on every frame, scores averaged over time),
+* an RGB stream: R(2+1)D-18 on the full frame or on a crop around the two players,
+* a pose stream: a bidirectional LSTM on the skeletons of both players (Keypoint R-CNN),
+* late fusion of the RGB and pose streams,
+
+and use Grad-CAM to see where the RGB networks look.
+
+## Results
+
+Test set (1,170 clips), mean ± std over three seeds; the test set was evaluated once, after all
+choices had been made on the validation set.
+
+| Model | Top-1 | Mean class acc. | Macro F1 |
+|---|---|---|---|
+| ResNet-18, single frame (1 run) | 78.9 | 71.1 | 71.4 |
+| R(2+1)D-18, full frame | 86.0 ± 1.4 | 80.0 ± 0.7 | 80.2 ± 1.3 |
+| R(2+1)D-18, player crop | 85.8 ± 0.8 | 78.3 ± 0.4 | 79.4 ± 0.8 |
+| Pose BiLSTM | 70.7 ± 0.7 | 60.2 ± 0.9 | 60.1 ± 1.3 |
+| Late fusion: player crop + pose | 86.0 ± 0.8 | 78.3 ± 0.4 | 79.5 ± 0.9 |
+| Late fusion: full frame + pose | 86.4 ± 1.7 | 80.4 ± 1.0 | 80.9 ± 1.9 |
+
+* Modelling motion matters most: R(2+1)D-18 is 9 points better than the single-frame model in
+  mean per-class accuracy.
+* Cropping around the players and adding the pose stream do not help beyond the seed-to-seed
+  variation.
+* Grad-CAM: the player boxes (enlarged to include the racket) cover 8 % of the full frame but
+  receive 17 % of the full-frame model's Grad-CAM mass. Most of the rest falls on the court
+  between the players and the space above the net, where the shuttle flies. The trajectory of the shuttle is
+  a strong cue for the stroke type, and the crop and the skeletons lose part of it.
+
+![Grad-CAM of the full-frame model](results/gradcam/overview.jpg)
+
+More tables: [validation](results/main_val.md), [test](results/main_test.md),
+[per-class recall](results/per_class_test.md), [additional experiments](results/ablation_val.md),
+[Grad-CAM statistics](results/gradcam/summary.json).
 
 ## 1. Requirements
 
-* Python 3.10+, a CUDA GPU for training (we use the free Google Colab T4).
-* Install the packages:
+* Python 3.10 or newer and an NVIDIA GPU (we trained on an RTX 5090 with 32 GB; the player
+  detection was run on an NVIDIA L4).
+* PyTorch with CUDA, then the other packages:
 
 ```bash
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128   # CUDA 12.8, needed for RTX 50-series
 pip install -r requirements.txt
 ```
 
+On Windows, keep the project in a path with ASCII characters only (for example `D:\badminton`);
+OpenCV cannot open videos under other paths.
+
 ## 2. Data preparation
 
-1. Download `VideoBadminton_Dataset.zip` (1.3 GB) from the authors' page
-   <https://github.com/qilimk/VideoBadminton> (Google Drive id `1KW5Q8Hd8-J75FdnehMjHw1WvdXDv1UxB`):
+1. Download `VideoBadminton_Dataset.zip` (1.3 GB) from the authors
+   (<https://github.com/qilimk/VideoBadminton>, Google Drive id `1KW5Q8Hd8-J75FdnehMjHw1WvdXDv1UxB`)
+   and unzip it into `data/`:
 
    ```bash
    gdown 1KW5Q8Hd8-J75FdnehMjHw1WvdXDv1UxB -O VideoBadminton_Dataset.zip
    unzip -q VideoBadminton_Dataset.zip -d data/ -x "__MACOSX/*"
    ```
 
-2. The train / val / test split is already in `data/splits/` (fixed seed, so everybody uses the
-   same split). To rebuild it from the zip:
+2. The split is in `data/splits/` (70 / 15 / 15 per class, seed 42): 5,458 train, 1,169 val and
+   1,170 test clips. 25 of the 7,822 clips have fewer than 8 frames and are not used. To rebuild
+   the split: `python scripts/prepare_data.py --data VideoBadminton_Dataset.zip --out data`.
+
+3. Players of every clip (needed by the player crop and the pose stream). Either download
+   `players.npz` from the [release page](../../releases) into `data/pose/`, or compute it
+   (about 2 h on one GPU):
 
    ```bash
-   python scripts/prepare_data.py --data VideoBadminton_Dataset.zip --out data
+   python scripts/extract_pose.py --root data --out data/pose_raw        # Keypoint R-CNN, 16 frames per clip
+   python scripts/select_players.py --raw data/pose_raw --out data/pose/players.npz
+   python scripts/show_players.py --root data --out runs/check_players.png   # optional check
    ```
 
-   It keeps 7,797 of the 7,822 clips (25 clips with fewer than 8 frames are dropped and listed in
-   `data/dropped_clips.csv`) and splits them 70 / 15 / 15 per class:
-   5,458 train, 1,169 val, 1,170 test. The classes are imbalanced (990 Long Serve vs. 108
-   Defensive Clear clips); see `data/class_counts.png`.
-
-   Notes on the released data: clips are 1280×720 at 30 fps, 8–104 frames (median 31).
-   25 clips in `07_Transitional Slice` end with `_16` in their file name; we keep the folder
-   label, as the folder is the official annotation.
-
-3. Build the small-video cache once (about 10× faster loading during training):
+4. Small-video caches for fast loading (a few minutes each):
 
    ```bash
-   python scripts/build_cache.py --root data --out data/cache_full --size 128 --procs 4
+   python scripts/build_cache.py --root data --mode full   --out data/cache_full   --size 128 --procs 8
+   python scripts/build_cache.py --root data --mode player --out data/cache_player --size 128 --procs 8
    ```
 
-## 3. Training
+## 3. Pretrained models
+
+The trained weights are on the [release page](../../releases): `weights.zip` contains every model
+of the results table (three seeds each) as `runs/main/<model>_s<seed>/best.pt`, together with
+the fusion weights `alpha.json` chosen on the validation set. Unzip it in the project folder:
 
 ```bash
-# RGB stream: R(2+1)D-18 pretrained on Kinetics-400
-python train.py --root data/cache_full --model rgb_r2plus1d --epochs 15 --out runs/rgb_r2plus1d
-# single-frame baseline: ResNet-18 (ImageNet) on each frame, scores averaged over time
-python train.py --root data/cache_full --model frame_resnet --epochs 15 --out runs/frame_resnet
+unzip weights.zip            # creates runs/main/...
 ```
 
-* 16 frames per clip (segment-based sampling), 112×112 crops, AdamW, cosine learning rate.
-* Class-weighted cross-entropy (`--class-weight sqrt_inv`, weights ∝ 1/√n_c) against the imbalance.
-* The best epoch is chosen on the **validation** set by mean per-class accuracy.
+| Folder in `runs/main/` | Model | Input |
+|---|---|---|
+| `frame_resnet` | ResNet-18 (ImageNet), single frame | `data/cache_full` |
+| `rgb_full_s{42,1,2}` | R(2+1)D-18 (Kinetics-400), full frame | `data/cache_full` |
+| `rgb_crop_s{42,1,2}` | R(2+1)D-18 (Kinetics-400), player crop | `data/cache_player` |
+| `pose_lstm_s{42,1,2}` | 2-layer BiLSTM on both players' skeletons | `data/pose/players.npz` |
+| `fusion_s*`, `fusion_full_s*` | late fusion (`alpha.json`) | scores of the models above |
 
-## 4. Stage 2: player crop, pose stream and fusion
+## 4. Testing
 
-Notebook: `notebooks/colab_stage2_pose_crop_fusion.ipynb`.
+With the data prepared (section 2) and the weights unzipped (section 3), evaluate every model
+on the test set and write the results table to `runs/main/summary_test.md`:
 
 ```bash
-# 1. people + 17 keypoints in the 16 test-time frames of every clip (Keypoint R-CNN, resumable)
-python scripts/extract_pose.py --root /content/raw --out data/pose_raw
-# 2. near / far player and the hitting player of every clip
-python scripts/select_players.py --raw data/pose_raw --out data/pose/players.npz
-python scripts/show_players.py --root /content/raw --n 6 --out runs/check_players.png
-# 3. RGB stream on a fixed square window around the hitting player
-python scripts/build_cache.py --root /content/raw --mode player --players data/pose/players.npz --out /content/cache_player
-python train.py --root /content/cache_player --model rgb_r2plus1d --out runs/rgb_crop
-# 4. pose stream (2-layer bidirectional LSTM on both players' normalised skeletons)
+python scripts/run_experiments.py --only test
+```
+
+Or one model at a time:
+
+```bash
+python evaluate.py --ckpt runs/main/rgb_full_s42/best.pt --split test --root data/cache_full
+python evaluate.py --ckpt runs/main/rgb_crop_s42/best.pt --split test --root data/cache_player
+python train_pose.py --eval runs/main/pose_lstm_s42/best.pt --split test
+python fuse.py --rgb runs/main/rgb_full_s42 --pose runs/main/pose_lstm_s42 --out runs/main/fusion_full_s42 --split test
+```
+
+Each command writes top-1 / top-5 accuracy, mean per-class accuracy and macro F1
+(`metrics_test.json`), per-class recall, precision and F1, the confusion matrix and the class
+scores next to the checkpoint.
+
+## 5. Training
+
+All experiments of the report run as one resumable queue (skips steps whose results exist):
+
+```bash
+python scripts/run_experiments.py --list            # plan and status
+python scripts/run_experiments.py --only main       # main table: 3 seeds per model, validation set
+python scripts/run_experiments.py --only ablation   # without class weights
+python scripts/run_experiments.py --only bigger     # 32 frames x 160 px player crop
+python scripts/run_experiments.py --only gradcam    # Grad-CAM analysis (validation set)
+```
+
+Single models, for example:
+
+```bash
+python train.py --root data/cache_full --model rgb_r2plus1d --out runs/rgb_full
 python train_pose.py --out runs/pose_lstm
-# 5. late fusion, alpha chosen on the validation set
-python evaluate.py --ckpt runs/rgb_crop/best.pt --split val --root /content/cache_player
-python train_pose.py --eval runs/pose_lstm/best.pt --split val
-python fuse.py --rgb runs/rgb_crop --pose runs/pose_lstm --out runs/fusion --split val
 ```
 
-Running the remaining experiments on a local Windows GPU (ablation without class weights,
-32 frames x 160 px, extra seeds): see `docs/windows_5090.md` and `scripts/run_experiments.py`.
+Settings: 16 frames per clip (segment-based sampling), resize to 128 and crop 112 (random crop and
+horizontal flip for training), AdamW (lr 2e-4, cosine schedule), 15 epochs, batch size 16,
+class-weighted cross-entropy (weights ∝ 1/√n_c). The pose BiLSTM is trained for 60 epochs with
+OneCycle (lr 1e-3). The best epoch is chosen on the validation set by mean per-class accuracy.
+On an RTX 5090 the whole main table takes about 2 hours.
 
-## 5. Pretrained models
-
-Trained checkpoints will be published on this repository's Releases page:
-
-| Model | File | Val top-1 | Val mean class acc |
-|---|---|---|---|
-| R(2+1)D-18 RGB stream | `rgb_r2plus1d_best.pt` | to be added | to be added |
-| Single-frame ResNet-18 | `frame_resnet_best.pt` | to be added | to be added |
-
-## 6. Testing
-
-```bash
-python evaluate.py --ckpt runs/rgb_r2plus1d/best.pt --split val    # during development
-python evaluate.py --ckpt runs/rgb_r2plus1d/best.pt --split test   # once, at the end
-```
-
-This writes top-1 / top-5 accuracy, mean per-class accuracy, macro F1, a per-class table, the
-confusion matrix and all predictions next to the checkpoint.
-
-Quick check without the full dataset, using the 54 sample clips in `data/sample_clips/`:
-
-```bash
-python evaluate.py --ckpt rgb_r2plus1d_best.pt --csv data/sample_clips/sample.csv --root data/sample_clips
-```
-
-## 7. Repository layout
+## 6. Repository layout
 
 ```
-scripts/prepare_data.py   clean clip list + train/val/test split + class statistics
-scripts/build_cache.py    small-video cache (full frame or player crop) for fast training
-scripts/extract_pose.py   Keypoint R-CNN detections for every clip
-scripts/select_players.py near / far / hitting player from the detections
-scripts/show_players.py   figure to check the players, skeletons and crop windows
-scripts/run_experiments.py  resumable queue of the remaining experiments on a local GPU
-src/dataset.py            clip sampling, augmentation, normalisation
-src/models.py             R(2+1)D-18, R3D-18, single-frame ResNet-18
-src/metrics.py            accuracy, mean class accuracy, macro F1, confusion matrix
-src/pose.py               skeleton features and the pose LSTM
-train.py / evaluate.py    RGB training (val-based model selection) and evaluation
-train_pose.py             pose stream training and evaluation
-fuse.py                   late fusion of the two streams
-notebooks/                Colab notebook that runs the whole pipeline
-data/splits/              the fixed split used in all experiments
+data/classes.txt, metadata.csv  class names; clip list with session, rally, frames
+data/splits/                    the fixed train / val / test split
+src/dataset.py                  clip sampling, augmentation, normalisation
+src/models.py                   R(2+1)D-18, R3D-18, single-frame ResNet-18
+src/pose.py                     skeleton features and the pose BiLSTM
+src/metrics.py                  accuracy, mean class accuracy, macro F1, confusion matrix
+train.py, evaluate.py           RGB stream training and evaluation
+train_pose.py                   pose stream training and evaluation
+fuse.py                         late fusion (alpha chosen on validation)
+scripts/prepare_data.py         clip list and split
+scripts/extract_pose.py         Keypoint R-CNN detections
+scripts/select_players.py       near and far player of every clip
+scripts/show_players.py         figure to check players, skeletons and crop windows
+scripts/build_cache.py          small-video cache (full frame or player crop)
+scripts/run_experiments.py      all experiments as one resumable queue
+scripts/summarize_runs.py       mean ± std table over seeds
+scripts/gradcam.py              Grad-CAM figures, videos and statistics
+results/                        result tables and Grad-CAM figures of the report
 ```
 
 ## Reference
 
-Q. Li et al., "VideoBadminton: A Video Dataset for Badminton Action Recognition", arXiv:2403.12385, 2024.
+Q. Li et al., "VideoBadminton: A Video Dataset for Badminton Action Recognition," arXiv:2403.12385, 2024.

@@ -6,12 +6,12 @@ so choosing the two players (and the hitting one) can be redone later on the CPU
 scripts/select_players.py, without running the detector again.
 
 Results are written in shards of --shard-size clips. A finished shard is never redone, so the
-run can simply be started again after a Colab disconnect.
+run can simply be started again after an interruption.
 
-Example (Colab, GPU, ~2-3 h for all 7,797 clips on a T4):
-    python scripts/extract_pose.py --root /content/raw --out data/pose_raw
+Example (GPU, about 2 h for all 7,797 clips on an NVIDIA L4):
+    python scripts/extract_pose.py --root data --out data/pose_raw
 Quick test on a few clips:
-    python scripts/extract_pose.py --root /content/raw --out /content/pose_test --limit 20
+    python scripts/extract_pose.py --root data --out runs/pose_test --limit 20
 """
 import argparse
 import os

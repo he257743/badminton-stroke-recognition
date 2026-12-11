@@ -4,11 +4,8 @@ The model is selected on the VALIDATION set only (best mean per-class accuracy, 
 the fairer number when classes are imbalanced). The test set is never touched here: run
 evaluate.py --split test once, at the very end.
 
-Example (Colab, GPU):
-    python train.py --root data --model rgb_r2plus1d --epochs 15 --class-weight sqrt_inv --out runs/rgb_r2plus1d
-Quick smoke test on CPU with the 54 sample clips:
-    python train.py --root data/sample_clips --train-csv data/sample_clips/sample.csv \
-        --val-csv data/sample_clips/sample.csv --model rgb_r2plus1d --no-pretrained --epochs 1 --bs 4
+Example (GPU):
+    python train.py --root data/cache_full --model rgb_r2plus1d --epochs 15 --out runs/rgb_full
 """
 import argparse
 import json

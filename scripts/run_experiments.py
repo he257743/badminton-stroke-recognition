@@ -1,18 +1,19 @@
-"""Run the remaining experiments one after another on a local GPU (e.g. Windows + RTX 5090).
+"""Run all experiments of the report one after another on one GPU.
 
 Every step is skipped when its result already exists, so the script can simply be started
-again after an interruption. Logs go to runs/<name>/log.txt.
+again after an interruption. Each step writes a log next to its results.
 
-    python scripts/run_experiments.py --list            # show the plan
-    python scripts/run_experiments.py                   # run everything that is not done yet
-    python scripts/run_experiments.py --only main       # the main comparison (3 seeds each)
-    python scripts/run_experiments.py --only ablation   # run one group
+    python scripts/run_experiments.py --list            # show the plan and what is done
+    python scripts/run_experiments.py --only main       # main comparison, 3 seeds per model
+    python scripts/run_experiments.py --only ablation   # no class weights
+    python scripts/run_experiments.py --only bigger     # 32 frames x 160 px player crop
     python scripts/run_experiments.py --only gradcam    # Grad-CAM analysis on the validation set
-    python scripts/run_experiments.py --only test       # final test-set evaluation (only once, at the end)
+    python scripts/run_experiments.py --only test       # test set, once, at the very end
 
 Needs:
     data/VideoBadminton_Dataset/   the unzipped dataset (full-size videos)
-    data/pose/players.npz          from scripts/select_players.py (copy it from Google Drive)
+    data/pose/players.npz          players of every clip (scripts/extract_pose.py and
+                                   scripts/select_players.py, or the file from the release page)
 The test set is only used by --only test.
 """
 import argparse
@@ -111,28 +112,22 @@ def plan(workers, bs):
         ("ablation", "fusion_noweight", [PY, "fuse.py", "--rgb", "runs/rgb_crop_noweight", "--pose",
                                          "runs/pose_lstm_noweight", "--out", "runs/fusion_noweight", "--split", "val"],
          "runs/fusion_noweight/metrics_val.json"),
-        # 2. more temporal and spatial detail: 32 frames, 160 x 160 crops
-        ("bigger", "rgb_crop_t32_s160", tr + ["--root", CACHE180, "--epochs", "15", "--bs", str(bs),
+        # 2. more temporal and spatial detail: 32 frames, 160 x 160 crops (batch size 8 to fit in 32 GB)
+        ("bigger", "rgb_crop_t32_s160", tr + ["--root", CACHE180, "--epochs", "15", "--bs", "8",
                                               "--num-frames", "32", "--resize", "180", "--crop", "160",
                                               "--out", "runs/rgb_crop_t32_s160"], "runs/rgb_crop_t32_s160/history.json"),
         ("bigger", "rgb_crop_t32_s160_eval", ev + ["--ckpt", "runs/rgb_crop_t32_s160/best.pt", "--root", CACHE180],
          "runs/rgb_crop_t32_s160/scores_val.npy"),
-        # 3. two more seeds of the main RGB setting, for mean +- std
-        *[("seeds", f"rgb_crop_seed{s}", tr + ["--root", CACHE128, "--epochs", "15", "--bs", str(bs), "--seed", str(s),
-                                               "--out", f"runs/rgb_crop_seed{s}"], f"runs/rgb_crop_seed{s}/history.json")
-          for s in (1, 2)],
-        *[("seeds", f"rgb_crop_seed{s}_eval", ev + ["--ckpt", f"runs/rgb_crop_seed{s}/best.pt", "--root", CACHE128],
-           f"runs/rgb_crop_seed{s}/scores_val.npy") for s in (1, 2)],
     ]
 
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--only", default=None,
-                   help="run one group: main, ablation, bigger, seeds, gradcam, or test (the test set, once at the end)")
+                   help="run one group: main, ablation, bigger, gradcam, or test (the test set, once at the end)")
     p.add_argument("--list", action="store_true")
     p.add_argument("--workers", type=int, default=8)
-    p.add_argument("--bs", type=int, default=16, help="lower to 8 if the GPU runs out of memory")
+    p.add_argument("--bs", type=int, default=16, help="batch size of the 16-frame RGB models")
     a = p.parse_args()
 
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -142,14 +137,14 @@ def main():
                          "videos there. Move the project to a plain path such as D:\\badminton.")
     for need in ("data/VideoBadminton_Dataset", "data/pose/players.npz", "data/splits/train.csv"):
         if not os.path.exists(need):
-            raise SystemExit(f"missing {need} (see docs/windows_5090.md)")
+            raise SystemExit(f"missing {need} (see README.md, section 2)")
 
     # The test set is only used when asked for explicitly (--only test), once, at the very end.
     steps = [s for s in plan(a.workers, a.bs)
              if (a.only is None and s[0] != "test") or s[0] in (a.only, "prep")]
     steps.sort(key=lambda s: s[0] != "prep")  # build the caches first (stable sort keeps the rest in order)
     if a.only:  # only the caches this group needs
-        need = {"main": (CACHEFULL, CACHE128), "ablation": (CACHE128,), "seeds": (CACHE128,), "bigger": (CACHE180,),
+        need = {"main": (CACHEFULL, CACHE128), "ablation": (CACHE128,), "bigger": (CACHE180,),
                 "gradcam": (CACHEFULL, CACHE128), "test": (CACHEFULL, CACHE128)}
         steps = [s for s in steps if s[0] != "prep" or s[3].rsplit("/", 1)[0] in need.get(a.only, ())]
     for group, name, cmd, done in steps:

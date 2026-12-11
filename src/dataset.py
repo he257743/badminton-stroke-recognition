@@ -9,8 +9,8 @@ Each item is one stroke clip turned into a tensor of shape (3, T, H, W):
     crop x crop (random crop + horizontal flip for training, centre crop for testing).
   * Pixels are normalised with the Kinetics-400 mean / std used by torchvision video models.
 
-Player-centric cropping (step 4 of the plan) will plug in here through the optional
-`boxes` argument.
+Player-centric cropping is done beforehand: scripts/build_cache.py --mode player writes the
+cropped clips, which are then read with this same class.
 """
 import os
 

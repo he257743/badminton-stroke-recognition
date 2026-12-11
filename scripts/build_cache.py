@@ -1,5 +1,5 @@
 """Re-encode every clip once as a small video so that training does not decode 1280x720
-frames again in every epoch (decoding the full-size clips is the bottleneck on Colab).
+frames again in every epoch (decoding the full-size clips is the training bottleneck).
 
 --mode full   : the whole frame is resized to size x size (full-frame baseline).
 --mode player : a square window around the players (from scripts/select_players.py) is cut
