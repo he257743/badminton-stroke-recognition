@@ -51,6 +51,7 @@ def build_model(name, num_classes, pretrained=True, dropout=0.5):
         return FrameResNet(num_classes, pretrained, dropout)
     else:
         raise ValueError(f"unknown model {name}")
+    # Replace the Kinetics classifier by dropout and an 18-way linear layer.
     net.fc = nn.Sequential(nn.Dropout(dropout), nn.Linear(net.fc.in_features, num_classes))
     return net
 

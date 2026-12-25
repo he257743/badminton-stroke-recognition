@@ -30,12 +30,11 @@ choices had been made on the validation set.
 
 * Modelling motion matters most: R(2+1)D-18 is 9 points better than the single-frame model in
   mean per-class accuracy.
-* Cropping around the players and adding the pose stream do not help beyond the seed-to-seed
-  variation.
-* Grad-CAM: the player boxes (enlarged to include the racket) cover 8 % of the full frame but
-  receive 17 % of the full-frame model's Grad-CAM mass. Most of the rest falls on the court
-  between the players and the space above the net, where the shuttle flies. The trajectory of the shuttle is
-  a strong cue for the stroke type, and the crop and the skeletons lose part of it.
+* Cropping around the players and adding the pose stream do not improve on the full frame.
+* Grad-CAM: the player boxes (enlarged to include the racket) cover 8 % of the full frame and
+  receive 17 % of the full-frame model's Grad-CAM mass. The other 83 % lies outside the players, in
+  regions such as the court and the space around the net, where the shuttle flies. This suggests why the
+  crop and the skeletons, which lose part of these regions, do not help.
 
 ![Grad-CAM of the full-frame model](results/gradcam/overview.jpg)
 
@@ -129,6 +128,20 @@ Each command writes top-1 / top-5 accuracy, mean per-class accuracy and macro F1
 (`metrics_test.json`), per-class recall, precision and F1, the confusion matrix and the class
 scores next to the checkpoint.
 
+The additional checks of the report (overlap between the splits, bootstrap intervals, calibrated
+fusion, complementarity of the streams) use the validation scores and the test predictions of the
+full-frame models:
+
+```bash
+for s in 42 1 2; do
+  python evaluate.py --ckpt runs/main/rgb_full_s$s/best.pt --split val --root data/cache_full
+  python evaluate.py --ckpt runs/main/rgb_crop_s$s/best.pt --split val --root data/cache_player
+  python train_pose.py --eval runs/main/pose_lstm_s$s/best.pt --split val
+done
+python evaluate.py --ckpt runs/main/frame_resnet/best.pt --split val --root data/cache_full
+python scripts/check_results.py --runs runs/main
+```
+
 ## 5. Training
 
 All experiments of the report run as one resumable queue (skips steps whose results exist):
@@ -173,6 +186,7 @@ scripts/show_players.py         figure to check players, skeletons and crop wind
 scripts/build_cache.py          small-video cache (full frame or player crop)
 scripts/run_experiments.py      all experiments as one resumable queue
 scripts/summarize_runs.py       mean ± std table over seeds
+scripts/check_results.py        overlap, bootstrap, calibration and complementarity checks
 scripts/gradcam.py              Grad-CAM figures, videos and statistics
 results/                        result tables and Grad-CAM figures of the report
 ```

@@ -21,6 +21,7 @@ FEAT_DIM = 2 * (17 * 3 + 3)
 def player_features(kps, box, hw):
     """kps (T,17,3), box (T,4), hw (H,W) -> (T, 54)."""
     H, W = float(hw[0]), float(hw[1])
+    # Normalise the skeleton: origin at the hip centre, unit = median torso length of the clip.
     hip = kps[:, [11, 12], :2].mean(1)                     # T,2
     sho = kps[:, [5, 6], :2].mean(1)
     torso = np.median(np.linalg.norm(sho - hip, axis=1))
@@ -29,6 +30,7 @@ def player_features(kps, box, hw):
     xy = (kps[..., :2] - hip[:, None]) / torso             # T,17,2
     conf = kps[..., 2:3]
     conf = 1 / (1 + np.exp(-conf))                          # keypoint logits -> 0..1
+    # Keep where the player stands and how large he appears (3 values).
     pos = np.stack([(box[:, 0] + box[:, 2]) / 2 / W, box[:, 3] / H, (box[:, 3] - box[:, 1]) / H], 1)
     return np.concatenate([np.concatenate([xy, conf], -1).reshape(len(kps), -1), pos], 1).astype(np.float32)
 
@@ -49,6 +51,7 @@ def flip_features(x):
     for p in range(2):
         o = p * 54
         j = x[:, o:o + 51].reshape(len(x), 17, 3)
+        # Mirror x and swap the left and right joints.
         j[..., 0] *= -1
         for a, b in FLIP_PAIRS:
             j[:, [a, b]] = j[:, [b, a]]
@@ -78,6 +81,7 @@ class PoseDataset(Dataset):
     def __getitem__(self, i):
         x = self.x[i]
         if self.train:
+            # Augmentation: mirror, random scale, small Gaussian noise.
             if np.random.rand() < 0.5:
                 x = flip_features(x)
             x = x * np.float32(np.random.uniform(0.9, 1.1)) + np.random.normal(0, 0.02, x.shape).astype(np.float32)
@@ -87,10 +91,12 @@ class PoseDataset(Dataset):
 class PoseLSTM(nn.Module):
     def __init__(self, num_classes=18, in_dim=FEAT_DIM, hidden=128, layers=2, dropout=0.3):
         super().__init__()
+        # Per-frame projection -> two-layer bidirectional LSTM -> classifier.
         self.inp = nn.Sequential(nn.LayerNorm(in_dim), nn.Linear(in_dim, hidden), nn.ReLU(), nn.Dropout(dropout))
         self.lstm = nn.LSTM(hidden, hidden, layers, batch_first=True, bidirectional=True, dropout=dropout)
         self.head = nn.Sequential(nn.Dropout(dropout), nn.Linear(4 * hidden, num_classes))
 
     def forward(self, x):  # x: B,T,D
+        # Pool the LSTM outputs over time: mean and maximum, 2 x 256 = 512 values.
         h, _ = self.lstm(self.inp(x))
         return self.head(torch.cat([h.mean(1), h.max(1).values], 1))

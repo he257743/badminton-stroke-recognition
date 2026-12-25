@@ -36,6 +36,7 @@ def main():
     assert len(r) == len(q) == len(y), "score files do not match the split"
 
     alpha_file = os.path.join(a.out, "alpha.json")
+    # Validation: try alpha = 0, 0.05, ..., 1 and keep the best. Test: reuse the saved alpha.
     if a.split == "val":
         grid = np.round(np.arange(0, 1.0001, 0.05), 2)
         res = []
@@ -53,6 +54,7 @@ def main():
         alpha = json.load(open(alpha_file))["alpha"]
         print(f"using alpha = {alpha} chosen on the validation set")
 
+    # Weighted average of the class probabilities of the two streams.
     s = alpha * r + (1 - alpha) * q
     m, cm, rec, prec, f1 = summarize(y, s, NUM_CLASSES)
     names = [l.rstrip("\n").split("\t")[1] for l in open(a.classes)]

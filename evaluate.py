@@ -41,6 +41,7 @@ def main():
     p.add_argument("--out", default=None)
     a = p.parse_args()
 
+    # The checkpoint also stores the training arguments, so the input settings always match.
     ck = torch.load(a.ckpt, map_location="cpu", weights_only=False)
     t = ck["args"]
     root = a.root or t["root"]
@@ -52,6 +53,7 @@ def main():
     model = build_model(t["model"], NUM_CLASSES, pretrained=False, dropout=t["dropout"])
     model.load_state_dict(ck["model"])
     model.to(device).eval()
+    # Deterministic test-time sampling: centre frame of each segment, centre crop.
     ds = VideoClipDataset(csv, root, num_frames=t["num_frames"], resize=t["resize"], crop=t["crop"], train=False)
     dl = DataLoader(ds, a.bs, shuffle=False, num_workers=a.workers)
 
@@ -65,6 +67,7 @@ def main():
             scores.append(s.cpu().numpy())
     scores = np.concatenate(scores)
     y = ds.labels
+    # Metrics, per-class table and confusion matrix.
     m, cm, rec, prec, f1 = summarize(y, scores, NUM_CLASSES)
     m.update(split=a.split, checkpoint=a.ckpt, model=t["model"], flip_tta=a.flip_tta)
 
@@ -80,6 +83,7 @@ def main():
     pred["pred"] = scores.argmax(1)
     pred["score"] = scores.max(1)
     pred.to_csv(os.path.join(out, f"predictions_{a.split}.csv"), index=False)
+    # The class probabilities are saved for the late fusion (fuse.py).
     if a.csv is None:
         np.save(os.path.join(out, f"scores_{a.split}.npy"), scores)
     print(json.dumps(m, indent=1))

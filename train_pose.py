@@ -85,11 +85,13 @@ def main():
         return evaluate(a, cache)
     os.makedirs(a.out, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    # Skeleton sequences of both players (16 frames x 108 values), with augmentation for training.
     tr = PoseDataset(a.train_csv, a.players, train=True, cache=cache, order=a.order)
     va = PoseDataset(a.val_csv, a.players, cache=cache, order=a.order)
     tl = DataLoader(tr, a.bs, shuffle=True, drop_last=True)
     vl = DataLoader(va, 256)
     model = PoseLSTM(NUM_CLASSES, hidden=a.hidden, dropout=a.dropout).to(device)
+    # Same class-weighted loss as the RGB stream; AdamW with a OneCycle learning rate.
     crit = nn.CrossEntropyLoss(weight=class_weights(tr.labels, a.class_weight).to(device))
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=a.wd)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=a.epochs * len(tl), pct_start=0.1)
@@ -103,6 +105,7 @@ def main():
             x, y = x.to(device), y.to(device)
             out = model(x); loss = crit(out, y)
             opt.zero_grad(); loss.backward()
+            # Clip the gradients: LSTMs can produce very large ones.
             nn.utils.clip_grad_norm_(model.parameters(), 5.0)
             opt.step(); sched.step()
             ls += loss.item() * len(y); cor += (out.argmax(1) == y).sum().item(); tot += len(y)
@@ -113,6 +116,7 @@ def main():
                    val_top1=v["top1"], val_mean_class_acc=v["mean_class_acc"], sec=time.time() - t0)
         hist.append(rec)
         flag = ""
+        # Keep the epoch with the best mean per-class accuracy on the validation set.
         if v["mean_class_acc"] > best:
             best, flag = v["mean_class_acc"], "  * best"
             torch.save({"model": model.state_dict(), "args": vars(a), "epoch": ep, "val": v}, os.path.join(a.out, "best.pt"))

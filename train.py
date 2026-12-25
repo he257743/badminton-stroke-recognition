@@ -51,6 +51,7 @@ def get_args():
 
 
 def class_weights(labels, mode):
+    # Class weights for the loss: w_c ~ 1/sqrt(n_c) by default, so rare strokes count more.
     counts = np.bincount(labels, minlength=NUM_CLASSES).astype(float)
     counts = np.maximum(counts, 1)
     if mode == "none":
@@ -98,25 +99,30 @@ def plot_history(hist, out_png):
 
 def main():
     a = get_args()
+    # Fix all random seeds, so that a run can be repeated.
     random.seed(a.seed); np.random.seed(a.seed); torch.manual_seed(a.seed)
     os.makedirs(a.out, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     kw = dict(root=a.root, num_frames=a.num_frames, resize=a.resize, crop=a.crop, limit=a.limit or None)
+    # Training clips: random frame per segment, random crop and flip. Validation: deterministic.
     train_ds = VideoClipDataset(a.train_csv, train=True, seed=a.seed, **kw)
     val_ds = VideoClipDataset(a.val_csv, train=False, **kw)
     train_dl = DataLoader(train_ds, a.bs, shuffle=True, num_workers=a.workers, pin_memory=True,
                           drop_last=len(train_ds) > a.bs, persistent_workers=a.workers > 0)
     val_dl = DataLoader(val_ds, a.bs, shuffle=False, num_workers=a.workers, pin_memory=True)
 
+    # Pretrained backbone with a new 18-way classifier; the whole network is fine-tuned.
     model = build_model(a.model, NUM_CLASSES, pretrained=not a.no_pretrained, dropout=a.dropout).to(device)
     w = class_weights(train_ds.labels, a.class_weight).to(device)
     crit = nn.CrossEntropyLoss(weight=w, label_smoothing=a.label_smoothing)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=a.wd)
+    # Learning rate: linear warm-up over half an epoch, then cosine decay to zero (updated every step).
     steps = a.epochs * max(1, len(train_dl))
     warm = max(1, len(train_dl) // 2)
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: min(1.0, (s + 1) / warm) * 0.5 * (1 + np.cos(np.pi * min(s, steps) / steps)))
+    # Mixed precision: the forward pass runs in half precision, the scaler avoids gradient underflow.
     scaler = torch.amp.GradScaler("cuda", enabled=device.type == "cuda")
     print(f"device {device} | model {a.model} ({count_params(model) / 1e6:.1f}M params) | "
           f"train {len(train_ds)} val {len(val_ds)} | class weights {a.class_weight}")
@@ -128,20 +134,24 @@ def main():
         t0, n, correct, loss_sum = time.time(), 0, 0, 0.0
         for x, y in train_dl:
             x, y = x.to(device, non_blocking=True), y.to(device)
+            # Forward pass and class-weighted cross-entropy.
             with torch.autocast(device_type=device.type, enabled=device.type == "cuda"):
                 out = model(x)
                 loss = crit(out.float(), y)
+            # Backward pass, optimiser step and learning-rate step.
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.step(opt); scaler.update(); sched.step()
             loss_sum += loss.item() * len(y); n += len(y)
             correct += (out.argmax(1) == y).sum().item()
+        # Evaluate on the validation set after every epoch.
         v = run_eval(model, val_dl, device, crit)
         rec = {"epoch": ep, "train_loss": loss_sum / n, "train_acc": correct / n, "val_loss": v["loss"],
                "val_top1": v["top1"], "val_top5": v["top5"], "val_mean_class_acc": v["mean_class_acc"],
                "val_macro_f1": v["macro_f1"], "lr": opt.param_groups[0]["lr"], "sec": time.time() - t0}
         hist.append(rec)
         flag = ""
+        # Keep the epoch with the best mean per-class accuracy, our main metric because of the imbalance.
         if v["mean_class_acc"] > best:
             best, flag = v["mean_class_acc"], "  * best"
             torch.save({"model": model.state_dict(), "args": vars(a), "epoch": ep, "val": v},
