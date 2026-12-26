@@ -1,0 +1,7 @@
+path,label,class_name,session,rally,side,start,end,frames,note
+VideoBadminton_Dataset/14_Smash/2022-09-06_17-52-36_dataset_set1_045_005057_005078_A_14.mp4,14,Smash,2022-09-06_17-52-36,45,A,5057,5078,21,
+VideoBadminton_Dataset/13_Long Serve/2022-09-07_19-32-45_dataset_set1_105_008735_008789_A_13.mp4,13,Long Serve,2022-09-07_19-32-45,105,A,8735,8789,54,
+VideoBadminton_Dataset/12_Clear/2022-09-06_18-46-08_dataset_set1_012_000875_000922_B_12.mp4,12,Clear,2022-09-06_18-46-08,12,B,875,922,47,
+VideoBadminton_Dataset/04_Block/2022-08-30_18-10-55_dataset_set1_046_004948_004979_B_04.mp4,4,Block,2022-08-30_18-10-55,46,B,4948,4979,31,
+VideoBadminton_Dataset/03_Tap Smash/2022-08-30_18-00-09_dataset_set1_156_013816_013832_A_03.mp4,3,Tap Smash,2022-08-30_18-00-09,156,A,13816,13832,16,
+VideoBadminton_Dataset/07_Transitional Slice/2022-08-30_18-10-55_dataset_set1_069_006211_006241_B_07.mp4,7,Transitional Slice,2022-08-30_18-10-55,69,B,6211,6241,30,

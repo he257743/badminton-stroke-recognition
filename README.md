@@ -129,6 +129,12 @@ Each command writes top-1 / top-5 accuracy, mean per-class accuracy and macro F1
 (`metrics_test.json`), per-class recall, precision and F1, the confusion matrix and the class
 scores next to the checkpoint.
 
+The six test clips of the demonstration video are listed in `data/demo_clips.csv`:
+
+```bash
+python evaluate.py --ckpt runs/main/rgb_full_s1/best.pt --split test --csv data/demo_clips.csv --root data/cache_full --out runs/demo
+```
+
 The additional checks of the report (overlap and duplicates between the splits, bootstrap intervals, calibrated
 fusion, complementarity of the streams) use the validation scores and the test predictions of the
 full-frame models:
