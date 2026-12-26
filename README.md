@@ -16,7 +16,7 @@ and use Grad-CAM to see where the RGB networks look.
 
 ## Results
 
-Test set (1,170 clips), mean ± std over three seeds; the test set was evaluated once, after all
+Test set (1,170 clips), mean ± std over three seeds (single-frame baseline: one run); the test set was evaluated once, after all
 choices had been made on the validation set.
 
 | Model | Top-1 | Mean class acc. | Macro F1 |
@@ -28,13 +28,14 @@ choices had been made on the validation set.
 | Late fusion: player crop + pose | 86.0 ± 0.8 | 78.3 ± 0.4 | 79.5 ± 0.9 |
 | Late fusion: full frame + pose | 86.4 ± 1.7 | 80.4 ± 1.0 | 80.9 ± 1.9 |
 
-* Modelling motion matters most: R(2+1)D-18 is 9 points better than the single-frame model in
-  mean per-class accuracy.
-* Cropping around the players and adding the pose stream do not improve on the full frame.
+* The video model on the full frame gives the largest gain: R(2+1)D-18 is 8.9 points better than the
+  single-frame ResNet-18 in mean per-class accuracy (the two also differ in architecture and pre-training).
+* Cropping around the players does not improve on the full frame. Adding the pose stream gives +0.4
+  points, which is within the seed-to-seed variation.
 * Grad-CAM: the player boxes (enlarged to include the racket) cover 8 % of the full frame and
-  receive 17 % of the full-frame model's Grad-CAM mass. The other 83 % lies outside the players, in
-  regions such as the court and the space around the net, where the shuttle flies. This suggests why the
-  crop and the skeletons, which lose part of these regions, do not help.
+  receive 17 % of the full-frame model's Grad-CAM mass. The model favours the players, but most of
+  the mass lies elsewhere, which may reflect the use of court context that the crop and the skeletons
+  partly remove.
 
 ![Grad-CAM of the full-frame model](results/gradcam/overview.jpg)
 
@@ -128,7 +129,7 @@ Each command writes top-1 / top-5 accuracy, mean per-class accuracy and macro F1
 (`metrics_test.json`), per-class recall, precision and F1, the confusion matrix and the class
 scores next to the checkpoint.
 
-The additional checks of the report (overlap between the splits, bootstrap intervals, calibrated
+The additional checks of the report (overlap and duplicates between the splits, bootstrap intervals, calibrated
 fusion, complementarity of the streams) use the validation scores and the test predictions of the
 full-frame models:
 
@@ -165,7 +166,7 @@ Settings: 16 frames per clip (segment-based sampling), resize to 128 and crop 11
 horizontal flip for training), AdamW (lr 2e-4, cosine schedule), 15 epochs, batch size 16,
 class-weighted cross-entropy (weights ∝ 1/√n_c). The pose BiLSTM is trained for 60 epochs with
 OneCycle (lr 1e-3). The best epoch is chosen on the validation set by mean per-class accuracy.
-On an RTX 5090 the whole main table takes about 2 hours.
+On an RTX 5090 one RGB model trains in about 22 minutes and the whole main table in about 2.5 hours.
 
 ## 6. Repository layout
 
@@ -186,7 +187,7 @@ scripts/show_players.py         figure to check players, skeletons and crop wind
 scripts/build_cache.py          small-video cache (full frame or player crop)
 scripts/run_experiments.py      all experiments as one resumable queue
 scripts/summarize_runs.py       mean ± std table over seeds
-scripts/check_results.py        overlap, bootstrap, calibration and complementarity checks
+scripts/check_results.py        overlap, duplicates, bootstrap, calibration, complementarity
 scripts/gradcam.py              Grad-CAM figures, videos and statistics
 results/                        result tables and Grad-CAM figures of the report
 ```

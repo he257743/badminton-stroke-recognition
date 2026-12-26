@@ -4,9 +4,10 @@
 2. bootstrap   : 95 % intervals of the main differences on the validation set
 3. calibration : late fusion with temperature-scaled probabilities, 5-fold cross-validation
 4. complement  : how often is the pose stream right when the RGB stream is wrong?
-5. ensemble    : full frame + crop vs. two full-frame models (equal weights, different seeds)
+5. duplicates  : clips cut from the same frames twice, and the test result without the shared one
+6. ensemble    : full frame + crop vs. two full-frame models (equal weights, different seeds)
 
-Nothing is chosen on the test set here; it is only used for check 1.
+Nothing is chosen on the test set here; it is only used for checks 1 and 5.
 Needs scores_val.npy of the single-frame, full-frame, crop and pose models, and
 predictions_test.csv of the full-frame models in runs/main/ (written by evaluate.py and
 train_pose.py --eval).
@@ -67,6 +68,23 @@ def check_overlap(runs, reps, rng):
           f"class-adjusted difference {adjusted(y, adj, correct):.1f} {interval(boot)}")
 
 
+def check_duplicates(runs):
+    # Same session, start and end frame = the same piece of video stored under two file names.
+    meta = pd.read_csv("data/metadata.csv")
+    key = ["session", "start", "end"]
+    groups = [g for _, g in meta[meta.duplicated(key, keep=False)].groupby(key)]
+    shared = [g for g in groups if g.split.nunique() > 1]
+    print(f"duplicates: {len(groups)} pairs, {len(shared)} of them shared by two splits")
+    leaked = {q for g in shared for q in g.path[g.split == "test"]}
+    test = pd.read_csv("data/splits/test.csv")
+    y, keep = test.label.values, ~test.path.isin(leaked).values
+    preds = [pd.read_csv(f"{runs}/rgb_full_s{s}/predictions_test.csv").set_index("path").pred.loc[test.path].values
+             for s in SEEDS]
+    for name, k in (("all test clips", np.ones(len(y), bool)), ("without duplicate", keep)):
+        print(f"  full frame, {name} ({k.sum()}): top-1 {np.mean([100 * (p[k] == y[k]).mean() for p in preds]):.3f}, "
+              f"mean per-class {np.mean([mean_class_acc(p[k], y[k]) for p in preds]):.3f}")
+
+
 def check_bootstrap(y, s, reps, rng):
     pred = {k: [x.argmax(1) for x in v] for k, v in s.items()}
     for a, b in (("rgb_full", "frame"), ("rgb_full", "rgb_crop")):
@@ -114,9 +132,14 @@ def check_calibration(y, s, rng):
 def check_complement(y, s):
     for seed, r, q in zip(SEEDS, s["rgb_full"], s["pose_lstm"]):
         wrong = r.argmax(1) != y
+        # same choice of alpha as fuse.py: best mean per-class accuracy, then best top-1
+        w = max(GRID, key=lambda g: (round(mean_class_acc((g * r + (1 - g) * q).argmax(1), y), 9),
+                                     ((g * r + (1 - g) * q).argmax(1) == y).mean()))
+        fused_ok = (w * r + (1 - w) * q).argmax(1) == y
         print(f"complement s{seed}: RGB wrong on {wrong.sum()} clips, pose right on "
               f"{(q.argmax(1) == y)[wrong].sum()} of them; median confidence RGB {np.median(r.max(1)):.2f}, "
-              f"pose {np.median(q.max(1)):.2f}")
+              f"pose {np.median(q.max(1)):.2f}; fusion (alpha {w}) corrects {(wrong & fused_ok).sum()} "
+              f"and breaks {(~wrong & ~fused_ok).sum()} clips")
 
 
 def check_ensemble(y, s):
@@ -138,6 +161,7 @@ def main():
     s["frame"] = [np.load(f"{a.runs}/frame_resnet/scores_val.npy")]
     if os.path.exists(f"{a.runs}/rgb_full_s42/predictions_test.csv"):
         check_overlap(a.runs, a.reps, np.random.default_rng(0))
+        check_duplicates(a.runs)
     check_bootstrap(y, s, a.reps, np.random.default_rng(0))
     check_calibration(y, s, np.random.default_rng(0))
     check_complement(y, s)
