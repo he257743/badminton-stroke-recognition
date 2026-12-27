@@ -34,14 +34,17 @@ choices had been made on the validation set.
   points, which is within the seed-to-seed variation.
 * Grad-CAM: the player boxes (enlarged to include the racket) cover 8 % of the full frame and
   receive 17 % of the full-frame model's Grad-CAM mass. The model favours the players, but most of
-  the mass lies elsewhere, which may reflect the use of court context that the crop and the skeletons
+  the mass lies elsewhere.
+* Occlusion test (validation set, mean per-class accuracy): masking the players costs 32.5 points; removing
+  only the motion outside the players costs 23.2 points, mainly on strokes that send the shuttle deep
+  (Clear 96 % → 4 %, Long Serve 99 % → 22 %). The model needs both, which the crop and the skeletons
   partly remove.
 
 ![Grad-CAM of the full-frame model](results/gradcam/overview.jpg)
 
 More tables: [validation](results/main_val.md), [test](results/main_test.md),
 [per-class recall](results/per_class_test.md), [additional experiments](results/ablation_val.md),
-[Grad-CAM statistics](results/gradcam/summary.json).
+[Grad-CAM statistics](results/gradcam/summary.json), [occlusion test](results/occlusion_val.md).
 
 ## 1. Requirements
 
@@ -149,6 +152,13 @@ python evaluate.py --ckpt runs/main/frame_resnet/best.pt --split val --root data
 python scripts/check_results.py --runs runs/main
 ```
 
+The occlusion test evaluates the three full-frame models on the validation set with parts of the input
+removed (a few minutes on one GPU):
+
+```bash
+python scripts/occlusion_eval.py
+```
+
 ## 5. Training
 
 All experiments of the report run as one resumable queue (skips steps whose results exist):
@@ -194,6 +204,7 @@ scripts/build_cache.py          small-video cache (full frame or player crop)
 scripts/run_experiments.py      all experiments as one resumable queue
 scripts/summarize_runs.py       mean ± std table over seeds
 scripts/check_results.py        overlap, duplicates, bootstrap, calibration, complementarity
+scripts/occlusion_eval.py       occlusion test of the full-frame model
 scripts/gradcam.py              Grad-CAM figures, videos and statistics
 results/                        result tables and Grad-CAM figures of the report
 ```
